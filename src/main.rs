@@ -23,7 +23,7 @@ fn main() -> Result<()> {
         let mut cfg = config::AppConfig::load_or_default();
         println!("Downloading default uncensored HY-MT1.5-1.8B + ONNX vision/OCR models...");
         rt.block_on(async {
-            downloader::download_missing_assets(&cfg, true, |p| {
+            downloader::download_missing_assets(&mut cfg, true, |p| {
                 if p.bytes_total > 0 {
                     let pct = (p.bytes_done as f64 / p.bytes_total as f64) * 100.0;
                     print!(

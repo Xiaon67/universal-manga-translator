@@ -101,6 +101,9 @@ impl TranslationPipeline {
         hasher.update(source_lang.as_bytes());
         hasher.update(reading_mode.as_bytes());
         hasher.update(cfg.selected_preset_id.as_bytes());
+        hasher.update(cfg.active_gguf_path.as_bytes());
+        hasher.update(cfg.active_mmproj_path.as_bytes());
+        hasher.update(&[u8::from(cfg.whole_page_vlm_mode)]);
         let cache_key = *hasher.finalize().as_bytes();
 
         if let Ok(mut guard) = self.cache.lock()
@@ -122,49 +125,59 @@ impl TranslationPipeline {
             reading_mode
         };
 
-        // Optional Whole-Page LFM3-Omni Vision Mode (uses LM Studio multimodal grounding directly)
-        if cfg.whole_page_vlm_mode && cfg.backend == crate::config::TranslatorBackend::LmStudio {
+        // Optional Whole-Page LFM3-Omni Vision Mode (standalone llama-server --mmproj or LM Studio)
+        if cfg.whole_page_vlm_mode && translator::vlm_endpoint_and_model(cfg).is_some() {
             let tiles = slice_tall_image(&img, 1400, 220);
             let mut vlm_bubbles = Vec::new();
+            let mut any_vlm_ok = false;
             for tile in &tiles {
                 let th = tile.image.height() as f32;
                 let tw = tile.image.width() as f32;
-                if let Ok(items) = self.translator.vlm_whole_page(cfg, &tile.image).await {
-                    for ([nx1, ny1, nx2, ny2], orig, en) in items {
-                        let gx1 = (nx1 * tw).floor() as u32;
-                        let gy1 = ((ny1 * th) + tile.y_offset as f32).floor() as u32;
-                        let gx2 = ((nx2 * tw).ceil() as u32).clamp(gx1 + 1, orig_w);
-                        let gy2 = (((ny2 * th) + tile.y_offset as f32).ceil() as u32).clamp(gy1 + 1, orig_h);
-                        let style = analyze_and_clean_bubble(&img, gx1, gy1, gx2, gy2, None, orig_w, false);
-                        vlm_bubbles.push(TranslatedBubble {
-                            x: gx1 as f32 / orig_w as f32,
-                            y: gy1 as f32 / orig_h as f32,
-                            w: (gx2 - gx1) as f32 / orig_w as f32,
-                            h: (gy2 - gy1) as f32 / orig_h as f32,
-                            original_text: orig,
-                            translated_text: en,
-                            detected_script: "vlm".into(),
-                            confidence: 0.95,
-                            is_sfx: !style.is_uniform_bubble,
-                            is_dark_bg: style.is_dark_bg,
-                            bg_color: style.bg_color,
-                            text_color: style.text_color,
-                            patch_data_url: style.patch_data_url,
-                        });
+                match self.translator.vlm_whole_page(cfg, &tile.image).await {
+                    Ok(items) => {
+                        any_vlm_ok = true;
+                        for ([nx1, ny1, nx2, ny2], orig, en) in items {
+                            let gx1 = (nx1 * tw).floor() as u32;
+                            let gy1 = ((ny1 * th) + tile.y_offset as f32).floor() as u32;
+                            let gx2 = ((nx2 * tw).ceil() as u32).clamp(gx1 + 1, orig_w);
+                            let gy2 = (((ny2 * th) + tile.y_offset as f32).ceil() as u32).clamp(gy1 + 1, orig_h);
+                            let style = analyze_and_clean_bubble(&img, gx1, gy1, gx2, gy2, None, orig_w, false);
+                            vlm_bubbles.push(TranslatedBubble {
+                                x: gx1 as f32 / orig_w as f32,
+                                y: gy1 as f32 / orig_h as f32,
+                                w: (gx2 - gx1) as f32 / orig_w as f32,
+                                h: (gy2 - gy1) as f32 / orig_h as f32,
+                                original_text: orig,
+                                translated_text: en,
+                                detected_script: "vlm".into(),
+                                confidence: 0.95,
+                                is_sfx: !style.is_uniform_bubble,
+                                is_dark_bg: style.is_dark_bg,
+                                bg_color: style.bg_color,
+                                text_color: style.text_color,
+                                patch_data_url: style.patch_data_url,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("Whole-page VLM tile failed: {e}");
                     }
                 }
             }
-            let res = TranslatePageResponse {
-                width: orig_w,
-                height: orig_h,
-                bubbles: vlm_bubbles,
-                elapsed_ms: t0.elapsed().as_millis() as u64,
-                cache_hit: false,
-            };
-            if let Ok(mut guard) = self.cache.lock() {
-                guard.put(cache_key, res.clone());
+            if any_vlm_ok {
+                let res = TranslatePageResponse {
+                    width: orig_w,
+                    height: orig_h,
+                    bubbles: vlm_bubbles,
+                    elapsed_ms: t0.elapsed().as_millis() as u64,
+                    cache_hit: false,
+                };
+                if let Ok(mut guard) = self.cache.lock() {
+                    guard.put(cache_key, res.clone());
+                }
+                return Ok(res);
             }
-            return Ok(res);
+            tracing::warn!("All whole-page VLM tiles failed; falling back to ONNX + OCR pipeline");
         }
 
         // Offload CPU/DirectML detection, OCR, and pixel inpainting off the async Tokio executor
@@ -186,7 +199,8 @@ impl TranslationPipeline {
         let pipe = self.clone();
         let src_lang = source_lang.to_string();
         let eff_mode = effective_mode.to_string();
-        let vlm_crop_rescue = cfg.enable_vlm_crop_rescue;
+        let vlm_crop_rescue =
+            cfg.enable_vlm_crop_rescue && translator::vlm_endpoint_and_model(cfg).is_some();
 
         let (mut pending, det_ms, ocr_ms) = tokio::task::spawn_blocking(move || -> Result<(Vec<PendingBubble>, u128, u128)> {
             let t_det = Instant::now();

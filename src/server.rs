@@ -246,85 +246,124 @@ pub async fn start_managed_llama_if_needed(
 
     tracing::info!("Starting managed llama-server: {} ({})", bin.display(), cfg.active_gguf_path);
 
-    let mut cmd = Command::new(&bin);
-    if let Some(parent) = bin.parent() {
-        cmd.current_dir(parent);
-    }
     let extra_dirs = AppConfig::llama_vendor_dirs(&bin);
-    if !extra_dirs.is_empty() {
-        let mut paths = extra_dirs;
-        if let Some(existing) = std::env::var_os("PATH") {
-            paths.extend(std::env::split_paths(&existing));
-        }
-        if let Ok(joined) = std::env::join_paths(paths) {
-            cmd.env("PATH", joined);
-        }
-    }
-    cmd.args([
-        "--host",
-        &cfg.server_host,
-        "--port",
-        &cfg.llama_port.to_string(),
-        "-m",
-        &cfg.active_gguf_path,
-        "--ctx-size",
-        &cfg.ctx_size.to_string(),
-        "-ngl",
-        &cfg.n_gpu_layers.to_string(),
-        "--cache-type-k",
-        &cfg.kv_cache_type,
-        "--cache-type-v",
-        &cfg.kv_cache_type,
-        "--flash-attn",
-        "on",
-        "--parallel",
-        "3",
-    ])
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    let vision_ready = cfg.is_managed_vision_ready();
+    let attempt_modes: &[bool] = if vision_ready { &[true, false] } else { &[true] };
 
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    for (attempt_idx, &offload_mmproj) in attempt_modes.iter().enumerate() {
+        let mut attempt_cmd = Command::new(&bin);
+        if let Some(parent) = bin.parent() {
+            attempt_cmd.current_dir(parent);
+        }
+        if !extra_dirs.is_empty() {
+            let mut paths = extra_dirs.clone();
+            if let Some(existing) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&existing));
+            }
+            if let Ok(joined) = std::env::join_paths(paths) {
+                attempt_cmd.env("PATH", joined);
+            }
+        }
+        let args = build_llama_server_args(cfg, offload_mmproj);
+        attempt_cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::null());
 
-    let mut child = cmd.spawn().with_context(|| format!("Failed to spawn {}", bin.display()))?;
-    #[cfg(target_os = "windows")]
-    let job = win_job::JobGuard::attach(&child);
+        #[cfg(target_os = "windows")]
+        attempt_cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
-    // Wait up to 30s for /health while honoring immediate shutdown cancellation.
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build()?;
-    let health_url = format!("http://{}:{}/health", cfg.server_host, cfg.llama_port);
-    for _ in 0..120 {
-        if *shutdown_rx.borrow() {
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!("Server startup cancelled");
-        }
-        if let Ok(Some(status)) = child.try_wait() {
-            anyhow::bail!("llama-server exited early with {status}");
-        }
-        if let Ok(r) = client.get(&health_url).send().await
-            && r.status().is_success()
-        {
-            tracing::info!("Managed llama-server ready on port {}", cfg.llama_port);
-            return Ok(Some(ManagedLlama {
-                child,
-                #[cfg(target_os = "windows")]
-                job,
-            }));
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
-            _ = shutdown_rx.changed() => {
+        let mut child = attempt_cmd
+            .spawn()
+            .with_context(|| format!("Failed to spawn {}", bin.display()))?;
+        #[cfg(target_os = "windows")]
+        let job = win_job::JobGuard::attach(&child);
+
+        // Wait up to 45s (180 * 250ms) for /health while honoring immediate shutdown cancellation.
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build()?;
+        let health_url = format!("http://{}:{}/health", cfg.server_host, cfg.llama_port);
+        let mut exited_early = None;
+        for _ in 0..180 {
+            if *shutdown_rx.borrow() {
                 let _ = child.kill();
                 let _ = child.wait();
                 anyhow::bail!("Server startup cancelled");
             }
+            if let Ok(Some(status)) = child.try_wait() {
+                exited_early = Some(status);
+                break;
+            }
+            if let Ok(r) = client.get(&health_url).send().await
+                && r.status().is_success()
+            {
+                tracing::info!(
+                    "Managed llama-server ready on port {} (vision={vision_ready}, mmproj_offload={offload_mmproj})",
+                    cfg.llama_port
+                );
+                return Ok(Some(ManagedLlama {
+                    child,
+                    #[cfg(target_os = "windows")]
+                    job,
+                }));
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+                _ = shutdown_rx.changed() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    anyhow::bail!("Server startup cancelled");
+                }
+            }
         }
+
+        if let Some(status) = exited_early {
+            if vision_ready && offload_mmproj && attempt_idx + 1 < attempt_modes.len() {
+                tracing::warn!(
+                    "llama-server exited early with {status} while offloading mmproj; retrying with --no-mmproj-offload"
+                );
+                continue;
+            }
+            anyhow::bail!("llama-server exited early with {status}");
+        }
+
+        let _ = child.kill();
+        let _ = child.wait();
+        anyhow::bail!("Timed out waiting for llama-server readiness")
     }
 
-    let _ = child.kill();
-    let _ = child.wait();
-    anyhow::bail!("Timed out waiting for llama-server readiness")
+    unreachable!("attempt_modes is never empty")
+}
+
+pub fn build_llama_server_args(cfg: &AppConfig, offload_mmproj: bool) -> Vec<String> {
+    let vision = cfg.is_managed_vision_ready();
+    let ctx_size = if vision { cfg.ctx_size.max(3072) } else { cfg.ctx_size };
+    let parallel = if vision { "2" } else { "3" };
+    let mut args = vec![
+        "--host".into(),
+        cfg.server_host.clone(),
+        "--port".into(),
+        cfg.llama_port.to_string(),
+        "-m".into(),
+        cfg.active_gguf_path.clone(),
+        "--ctx-size".into(),
+        ctx_size.to_string(),
+        "-ngl".into(),
+        cfg.n_gpu_layers.to_string(),
+        "--cache-type-k".into(),
+        cfg.kv_cache_type.clone(),
+        "--cache-type-v".into(),
+        cfg.kv_cache_type.clone(),
+        "--flash-attn".into(),
+        "on".into(),
+        "--parallel".into(),
+        parallel.into(),
+    ];
+    if vision {
+        args.push("--mmproj".into());
+        args.push(cfg.active_mmproj_path.clone());
+        args.push("--jinja".into());
+        if !offload_mmproj {
+            args.push("--no-mmproj-offload".into());
+        }
+    }
+    args
 }
 
 pub async fn run_http_server(
@@ -543,6 +582,37 @@ async fn handle_translate_page(
 
 #[cfg(test)]
 mod tests {
+    use crate::config::{AppConfig, TranslatorBackend};
+
+    #[test]
+    fn managed_llama_args_include_mmproj_only_when_vision_ready() {
+        let dir = std::env::temp_dir().join(format!("umt_srv_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = AppConfig::default_with_base(&dir);
+        cfg.backend = TranslatorBackend::ManagedLlamaServer;
+
+        let text_args = super::build_llama_server_args(&cfg, true);
+        assert!(!text_args.iter().any(|a| a == "--mmproj"));
+
+        let gguf = dir.join("LFM3-Omni-2B-Abliter8-Q4_K_M.gguf");
+        let mmproj = dir.join("mmproj-LFM3-Omni-2B-Abliter8-BF16.gguf");
+        std::fs::write(&gguf, b"GGUF").unwrap();
+        std::fs::write(&mmproj, b"GGUF").unwrap();
+        cfg.selected_preset_id = "lfm3-omni-2b-abliterated-managed".into();
+        cfg.active_gguf_path = gguf.to_string_lossy().into_owned();
+        cfg.active_mmproj_path = mmproj.to_string_lossy().into_owned();
+
+        let vis_args = super::build_llama_server_args(&cfg, true);
+        assert!(vis_args.windows(2).any(|w| w[0] == "--mmproj" && w[1] == cfg.active_mmproj_path));
+        assert!(vis_args.iter().any(|a| a == "--jinja"));
+        assert!(!vis_args.iter().any(|a| a == "--no-mmproj-offload"));
+
+        let fallback_args = super::build_llama_server_args(&cfg, false);
+        assert!(fallback_args.iter().any(|a| a == "--no-mmproj-offload"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     #[test]
     fn windows_job_object_attaches_and_kills_on_drop() {

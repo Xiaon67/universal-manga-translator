@@ -7,7 +7,7 @@ An offline, real-time (< 2 GB VRAM) desktop translator and cross-browser WebExte
 - **Low-VRAM Offline Inference (< 2.2 GB VRAM)**:
   - **Text & Bubble Detection**: `comic-text-detector.onnx` via DirectML GPU + figure-8 overlapping bubble splitting (`split_figure8_bubbles`) + unboxed vertical title merging.
   - **Multilingual OCR**: `PP-OCRv5` (Chinese/Japanese, Korean, Latin/English), `PP-OCRv3` DBNet small-text detection, and `manga-ocr` INT8 vertical Japanese specialist, with contrast-aware line splitting for glow/gradient captions and vertical Hangul glyph stitching for stacked manhwa credits.
-  - **Fast GPU Translation**: Managed `llama-server.exe` (`--parallel 3`, `q8_0` KV cache) with curated local GGUF presets (such as `HY-MT1.5-1.8B`) plus optional LM Studio / VLM rescue modes.
+  - **Fast GPU Translation & Standalone Vision**: Managed `llama-server.exe` (`--parallel 3`, `q8_0` KV cache) with curated presets (`HY-MT1.5-1.8B-abliterated`, `HY-MT3-1.8B`, **uncensored `LFM3-Omni-2B-Abliterated` standalone via `--mmproj`**, and optional LM Studio external mode) plus 1-click **Fetch** Hugging Face downloader (auto-converts `/blob/` links, picks best quantization from repo URLs, and auto-discovers/downloads matching `mmproj-*.gguf` projectors).
 - **Surgical Text-Only Inpainting**: Preserves original speech bubble shapes, tails, halftone shading, dark-mode bubbles, and glowing floating artwork (`alpha = 0` outside the dilated foreign glyph mask).
 - **Dark-Mode Immune HiDPI Browser Overlay**:
   - Renders translated comic typography (`Comic Neue`, `Patrick Hand`, `Bangers`) onto `<canvas>` overlays while preserving selectable text accessibility and zero CSS color overrides from browser dark-mode extensions (e.g. Dark Reader).

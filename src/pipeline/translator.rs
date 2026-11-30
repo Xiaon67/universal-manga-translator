@@ -45,7 +45,7 @@ impl BatchTranslator {
     pub fn new() -> Result<Self> {
         let client = Client::builder()
             .pool_max_idle_per_host(4)
-            .timeout(Duration::from_secs(45))
+            .timeout(Duration::from_secs(90))
             .build()?;
         Ok(Self { client })
     }
@@ -247,14 +247,16 @@ impl BatchTranslator {
         Ok(results)
     }
 
-    /// Optional VLM crop rescue using LM Studio multimodal model (e.g. lfm3-omni-2b) when OCR confidence is very low.
+    /// Optional VLM crop rescue using standalone managed LFM (--mmproj) or LM Studio multimodal model when OCR confidence is very low.
     pub async fn vlm_crop_rescue(&self, cfg: &AppConfig, crop: &DynamicImage) -> Result<(String, String)> {
+        let (endpoint, model) = vlm_endpoint_and_model(cfg)
+            .context("No vision-capable backend is active (enable LFM3-Omni with mmproj or LM Studio)")?;
         let mut buf = Cursor::new(Vec::new());
         crop.write_to(&mut buf, image::ImageFormat::Png)?;
         let data_url = format!("data:image/png;base64,{}", STANDARD.encode(buf.into_inner()));
 
         let req = ChatRequest {
-            model: cfg.lm_studio_model.clone(),
+            model,
             messages: vec![ChatMessage {
                 role: "user".into(),
                 content: serde_json::json!([
@@ -272,9 +274,9 @@ impl BatchTranslator {
             max_tokens: 96,
         };
 
-        let resp = self.client.post(&cfg.lm_studio_endpoint).json(&req).send().await?;
+        let resp = self.client.post(&endpoint).json(&req).send().await?;
         if !resp.status().is_success() {
-            anyhow::bail!("LM Studio VLM rescue failed: {}", resp.status());
+            anyhow::bail!("VLM crop rescue failed: {}", resp.status());
         }
         let parsed: ChatResponse = resp.json().await?;
         let content = parsed
@@ -290,15 +292,17 @@ impl BatchTranslator {
         }
     }
 
-    /// Optional whole-page VLM grounding + translation via LM Studio (e.g. LFM3-Omni-2B).
+    /// Optional whole-page VLM grounding + translation via standalone LFM3-Omni (--mmproj) or LM Studio.
     /// Returns normalized 0..1 bounding boxes, original text, and English translations.
     pub async fn vlm_whole_page(&self, cfg: &AppConfig, img: &DynamicImage) -> Result<Vec<([f32; 4], String, String)>> {
+        let (endpoint, model) = vlm_endpoint_and_model(cfg)
+            .context("Whole-page VLM mode requires LFM3-Omni (--mmproj) or LM Studio")?;
         let mut buf = Cursor::new(Vec::new());
         img.write_to(&mut buf, image::ImageFormat::Png)?;
         let data_url = format!("data:image/png;base64,{}", STANDARD.encode(buf.into_inner()));
 
         let req = ChatRequest {
-            model: cfg.lm_studio_model.clone(),
+            model,
             messages: vec![ChatMessage {
                 role: "user".into(),
                 content: serde_json::json!([
@@ -316,9 +320,9 @@ impl BatchTranslator {
             max_tokens: 900,
         };
 
-        let resp = self.client.post(&cfg.lm_studio_endpoint).json(&req).send().await?;
+        let resp = self.client.post(&endpoint).json(&req).send().await?;
         if !resp.status().is_success() {
-            anyhow::bail!("LM Studio whole-page VLM failed: HTTP {}", resp.status());
+            anyhow::bail!("Whole-page VLM failed: HTTP {}", resp.status());
         }
         let parsed: ChatResponse = resp.json().await?;
         let raw = parsed
@@ -554,9 +558,57 @@ pub fn parse_numbered_lines(raw: &str, expected: usize) -> Vec<String> {
     out
 }
 
+pub fn vlm_endpoint_and_model(cfg: &AppConfig) -> Option<(String, String)> {
+    match cfg.backend {
+        TranslatorBackend::ManagedLlamaServer => {
+            if cfg.is_managed_vision_ready() {
+                Some((
+                    format!("http://{}:{}/v1/chat/completions", cfg.server_host, cfg.llama_port),
+                    "local-model".to_string(),
+                ))
+            } else {
+                None
+            }
+        }
+        TranslatorBackend::LmStudio => {
+            Some((cfg.lm_studio_endpoint.clone(), cfg.lm_studio_model.clone()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vlm_endpoint_resolves_for_managed_mmproj_or_lm_studio() {
+        let dir = std::env::temp_dir().join(format!("umt_vlm_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = AppConfig::default_with_base(&dir);
+        cfg.backend = TranslatorBackend::ManagedLlamaServer;
+        assert!(vlm_endpoint_and_model(&cfg).is_none());
+
+        let gguf = dir.join("LFM3.gguf");
+        let mmproj = dir.join("mmproj.gguf");
+        std::fs::write(&gguf, b"GGUF").unwrap();
+        std::fs::write(&mmproj, b"GGUF").unwrap();
+        cfg.selected_preset_id = "lfm3-omni-2b-abliterated-managed".into();
+        cfg.active_gguf_path = gguf.to_string_lossy().into_owned();
+        cfg.active_mmproj_path = mmproj.to_string_lossy().into_owned();
+
+        let managed = vlm_endpoint_and_model(&cfg).expect("managed vision should resolve");
+        assert!(managed.0.ends_with("/v1/chat/completions"));
+        assert!(managed.0.contains(&cfg.llama_port.to_string()));
+        assert_eq!(managed.1, "local-model");
+
+        cfg.backend = TranslatorBackend::LmStudio;
+        let lm = vlm_endpoint_and_model(&cfg).expect("lm studio should resolve");
+        assert_eq!(lm.0, cfg.lm_studio_endpoint);
+        assert_eq!(lm.1, cfg.lm_studio_model);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_numbered_and_think_stripped_outputs() {

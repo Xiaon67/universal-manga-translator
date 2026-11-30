@@ -20,6 +20,12 @@ pub struct ModelPreset {
     pub description: String,
     pub gguf_url: String,
     pub gguf_filename: String,
+    #[serde(default)]
+    pub mmproj_url: Option<String>,
+    #[serde(default)]
+    pub mmproj_filename: Option<String>,
+    #[serde(default)]
+    pub supports_vision: bool,
     pub approx_size_mb: u64,
     pub est_vram_mb: u64,
     pub uncensored: bool,
@@ -34,6 +40,9 @@ pub fn curated_presets() -> Vec<ModelPreset> {
             description: "Best quality CJK/33-lang translation, abliterated for 18+ manga, ~1.35 GB LLM VRAM".into(),
             gguf_url: "https://huggingface.co/mradermacher/Huihui-HY-MT1.5-1.8B-abliterated-GGUF/resolve/main/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf".into(),
             gguf_filename: "Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf".into(),
+            mmproj_url: None,
+            mmproj_filename: None,
+            supports_vision: false,
             approx_size_mb: 1081,
             est_vram_mb: 1400,
             uncensored: true,
@@ -45,8 +54,39 @@ pub fn curated_presets() -> Vec<ModelPreset> {
             description: "Smaller 4-bit quant (~993 MB), leaves extra VRAM headroom for All-GPU OCR".into(),
             gguf_url: "https://huggingface.co/mradermacher/Huihui-HY-MT1.5-1.8B-abliterated-GGUF/resolve/main/Huihui-HY-MT1.5-1.8B-abliterated.IQ4_XS.gguf".into(),
             gguf_filename: "Huihui-HY-MT1.5-1.8B-abliterated.IQ4_XS.gguf".into(),
+            mmproj_url: None,
+            mmproj_filename: None,
+            supports_vision: false,
             approx_size_mb: 993,
             est_vram_mb: 1280,
+            uncensored: true,
+            is_lm_studio: false,
+        },
+        ModelPreset {
+            id: "hy-mt3-1.8b-official".into(),
+            name: "Tencent Hy-MT3 1.8B Q4_K_M (Newest v3 • 102 Languages)".into(),
+            description: "Latest Tencent Hunyuan MT3 1.8B with improved OCR-cascaded game/comic localization (~1.29 GB)".into(),
+            gguf_url: "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf".into(),
+            gguf_filename: "Hy-MT3-1.8B-Q4_K_M.gguf".into(),
+            mmproj_url: None,
+            mmproj_filename: None,
+            supports_vision: false,
+            approx_size_mb: 1286,
+            est_vram_mb: 1620,
+            uncensored: false,
+            is_lm_studio: false,
+        },
+        ModelPreset {
+            id: "lfm3-omni-2b-abliterated-managed".into(),
+            name: "LFM3-Omni 2B Abliterated Vision (Standalone llama.cpp • Uncensored 18+)".into(),
+            description: "Runs natively inside managed llama-server with --mmproj vision projector (no LM Studio needed, enables Whole-Page Vision & Crop Rescue)".into(),
+            gguf_url: "https://huggingface.co/abliter8-ai/lfm3-2b-omni-abliter8-gguf/resolve/main/LFM3-Omni-2B-Abliter8-Q4_K_M.gguf".into(),
+            gguf_filename: "LFM3-Omni-2B-Abliter8-Q4_K_M.gguf".into(),
+            mmproj_url: Some("https://huggingface.co/abliter8-ai/lfm3-2b-omni-abliter8-gguf/resolve/main/mmproj-LFM3-Omni-2B-Abliter8-BF16.gguf".into()),
+            mmproj_filename: Some("mmproj-LFM3-Omni-2B-Abliter8-BF16.gguf".into()),
+            supports_vision: true,
+            approx_size_mb: 1955,
+            est_vram_mb: 2450,
             uncensored: true,
             is_lm_studio: false,
         },
@@ -56,6 +96,9 @@ pub fn curated_presets() -> Vec<ModelPreset> {
             description: "Official Tencent 33-language translation GGUF (~1.08 GB)".into(),
             gguf_url: "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/main/HY-MT1.5-1.8B-Q4_K_M.gguf".into(),
             gguf_filename: "HY-MT1.5-1.8B-Q4_K_M.gguf".into(),
+            mmproj_url: None,
+            mmproj_filename: None,
+            supports_vision: false,
             approx_size_mb: 1081,
             est_vram_mb: 1400,
             uncensored: false,
@@ -67,6 +110,9 @@ pub fn curated_presets() -> Vec<ModelPreset> {
             description: "Tiny 640 MB model for ultra-fast translation on <2GB GPUs".into(),
             gguf_url: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf".into(),
             gguf_filename: "Qwen3-0.6B-Q8_0.gguf".into(),
+            mmproj_url: None,
+            mmproj_filename: None,
+            supports_vision: false,
             approx_size_mb: 640,
             est_vram_mb: 850,
             uncensored: false,
@@ -74,10 +120,13 @@ pub fn curated_presets() -> Vec<ModelPreset> {
         },
         ModelPreset {
             id: "lm-studio-lfm3".into(),
-            name: "LM Studio (LFM3-Omni-2B / Active Model)".into(),
-            description: "Connect to LM Studio at http://127.0.0.1:1234 (zero LLM download)".into(),
+            name: "External LM Studio Server (Optional)".into(),
+            description: "Connect to external LM Studio at http://127.0.0.1:1234 if you prefer managing models outside the app".into(),
             gguf_url: String::new(),
             gguf_filename: "lfm3-omni-2b".into(),
+            mmproj_url: None,
+            mmproj_filename: None,
+            supports_vision: true,
             approx_size_mb: 0,
             est_vram_mb: 1950,
             uncensored: true,
@@ -194,7 +243,11 @@ pub struct AppConfig {
     pub gpu_profile: GpuProfile,
     pub selected_preset_id: String,
     pub custom_gguf_url: String,
+    #[serde(default)]
+    pub custom_mmproj_url: String,
     pub active_gguf_path: String,
+    #[serde(default)]
+    pub active_mmproj_path: String,
     pub lm_studio_endpoint: String,
     pub lm_studio_model: String,
     pub enable_vlm_crop_rescue: bool,
@@ -256,7 +309,9 @@ impl AppConfig {
             gpu_profile: GpuProfile::AllGpuUnder2Gb,
             selected_preset_id: default_preset.id.clone(),
             custom_gguf_url: String::new(),
+            custom_mmproj_url: String::new(),
             active_gguf_path: models_dir.join(&default_preset.gguf_filename).to_string_lossy().into_owned(),
+            active_mmproj_path: String::new(),
             lm_studio_endpoint: "http://127.0.0.1:1234/v1/chat/completions".into(),
             lm_studio_model: "lfm3-omni-2b".into(),
             enable_vlm_crop_rescue: false,
@@ -278,7 +333,7 @@ impl AppConfig {
         let base = Self::resolve_base_dir();
         let cfg_path = base.join("config.json");
         if let Ok(raw) = std::fs::read_to_string(&cfg_path)
-            && let Ok(parsed) = serde_json::from_str::<Self>(&raw)
+            && let Ok(parsed) = serde_json::from_str::<Self>(raw.trim_start_matches('\u{feff}'))
         {
             return parsed;
         }
@@ -295,6 +350,61 @@ impl AppConfig {
         Ok(())
     }
 
+    pub fn normalize_hf_url(raw: &str) -> String {
+        let mut s = raw.trim().to_string();
+        if s.contains("huggingface.co/") && s.contains("/blob/") {
+            s = s.replacen("/blob/", "/resolve/", 1);
+        }
+        s
+    }
+
+    pub fn filename_from_url(url: &str, fallback: &str) -> String {
+        let without_query = url.split('?').next().unwrap_or(url).trim_end_matches('/');
+        let candidate = without_query
+            .rsplit('/')
+            .next()
+            .unwrap_or(fallback)
+            .trim();
+        let clean: String = candidate
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .collect();
+        if clean.is_empty() || !clean.to_lowercase().ends_with(".gguf") {
+            fallback.to_string()
+        } else {
+            clean
+        }
+    }
+
+    /// Extracts `org/repo` from a Hugging Face model URL (e.g. `https://huggingface.co/org/repo/resolve/main/file.gguf`).
+    pub fn parse_hf_repo_from_url(url: &str) -> Option<String> {
+        let idx = url.find("huggingface.co/")?;
+        let rest = &url[idx + "huggingface.co/".len()..];
+        let mut parts = rest.split('/').filter(|p| !p.is_empty());
+        let org = parts.next()?;
+        let repo = parts.next()?;
+        if matches!(org, "spaces" | "datasets" | "api" | "docs") {
+            return None;
+        }
+        Some(format!("{org}/{repo}"))
+    }
+
+    pub fn is_managed_vision_ready(&self) -> bool {
+        self.backend == TranslatorBackend::ManagedLlamaServer
+            && !self.active_mmproj_path.trim().is_empty()
+            && Path::new(&self.active_mmproj_path).exists()
+    }
+
+    pub fn preset_mmproj_required(&self) -> bool {
+        if !self.active_mmproj_path.trim().is_empty() {
+            return true;
+        }
+        curated_presets()
+            .into_iter()
+            .find(|p| p.id == self.selected_preset_id)
+            .is_some_and(|p| p.mmproj_url.is_some())
+    }
+
     pub fn models_ready(&self) -> bool {
         let mdir = Path::new(&self.models_dir);
         let vision_ok = vision_assets()
@@ -303,7 +413,16 @@ impl AppConfig {
             .all(|a| mdir.join(&a.filename).exists());
         let llm_ok = match self.backend {
             TranslatorBackend::LmStudio => true,
-            TranslatorBackend::ManagedLlamaServer => Path::new(&self.active_gguf_path).exists(),
+            TranslatorBackend::ManagedLlamaServer => {
+                let gguf_ok = Path::new(&self.active_gguf_path).exists();
+                let mmproj_ok = if self.preset_mmproj_required() {
+                    !self.active_mmproj_path.trim().is_empty()
+                        && Path::new(&self.active_mmproj_path).exists()
+                } else {
+                    true
+                };
+                gguf_ok && mmproj_ok
+            }
         };
         vision_ok && llm_ok
     }
@@ -370,5 +489,84 @@ impl AppConfig {
             }
         }
         dirs_out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hf_url_normalization_rewrites_blob_and_trims() {
+        let blob = "  https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/main/Hy-MT3-1.8B-Q4_K_M.gguf?download=true  ";
+        let resolved = AppConfig::normalize_hf_url(blob);
+        assert_eq!(
+            resolved,
+            "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf?download=true"
+        );
+        assert_eq!(
+            AppConfig::normalize_hf_url("https://example.com/blob/model.gguf"),
+            "https://example.com/blob/model.gguf"
+        );
+    }
+
+    #[test]
+    fn filename_and_repo_parsing_work_for_hf_urls() {
+        let url = "https://huggingface.co/abliter8-ai/lfm3-2b-omni-abliter8-gguf/resolve/main/LFM3-Omni-2B-Abliter8-Q4_K_M.gguf?download=true#top";
+        assert_eq!(
+            AppConfig::filename_from_url(url, "fallback.gguf"),
+            "LFM3-Omni-2B-Abliter8-Q4_K_M.gguf"
+        );
+        assert_eq!(
+            AppConfig::parse_hf_repo_from_url(url).as_deref(),
+            Some("abliter8-ai/lfm3-2b-omni-abliter8-gguf")
+        );
+        assert_eq!(
+            AppConfig::filename_from_url("https://example.com/", "model.gguf"),
+            "model.gguf"
+        );
+        assert_eq!(AppConfig::parse_hf_repo_from_url("https://example.com/a/b/c.gguf"), None);
+    }
+
+    #[test]
+    fn curated_presets_include_only_uncensored_lfm_and_hy_mt3() {
+        let presets = curated_presets();
+        let lfm = presets
+            .iter()
+            .find(|p| p.id == "lfm3-omni-2b-abliterated-managed")
+            .expect("missing uncensored managed LFM preset");
+        assert!(lfm.supports_vision);
+        assert!(lfm.mmproj_url.as_deref().is_some_and(|s| !s.is_empty()));
+        assert!(lfm.mmproj_filename.as_deref().is_some_and(|s| !s.is_empty()));
+        assert!(!presets.iter().any(|p| p.gguf_url.contains("LiquidAI/LFM3-VL-2B")));
+        assert!(presets.iter().any(|p| p.id == "hy-mt3-1.8b-official"));
+    }
+
+    #[test]
+    fn app_config_deserializes_legacy_json_and_checks_vision_readiness() {
+        let dir = std::env::temp_dir().join(format!("umt_cfg_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base_cfg = AppConfig::default_with_base(&dir);
+        let mut legacy_val = serde_json::to_value(&base_cfg).unwrap();
+        legacy_val.as_object_mut().unwrap().remove("custom_mmproj_url");
+        legacy_val.as_object_mut().unwrap().remove("active_mmproj_path");
+        let parsed: AppConfig =
+            serde_json::from_value(legacy_val).expect("legacy JSON without mmproj fields should parse");
+        assert_eq!(parsed.custom_mmproj_url, "");
+        assert_eq!(parsed.active_mmproj_path, "");
+
+        let mut cfg = base_cfg;
+        cfg.backend = TranslatorBackend::ManagedLlamaServer;
+        cfg.selected_preset_id = "lfm3-omni-2b-abliterated-managed".into();
+        let gguf = dir.join("model.gguf");
+        let mmproj = dir.join("mmproj.gguf");
+        std::fs::write(&gguf, b"GGUF").unwrap();
+        std::fs::write(&mmproj, b"GGUF").unwrap();
+        cfg.active_gguf_path = gguf.to_string_lossy().into_owned();
+        cfg.active_mmproj_path = mmproj.to_string_lossy().into_owned();
+        assert!(cfg.preset_mmproj_required());
+        assert!(cfg.is_managed_vision_ready());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

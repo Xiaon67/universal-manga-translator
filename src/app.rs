@@ -52,6 +52,7 @@ pub struct UiState {
     download: DownloadProgress,
     include_manga_ocr: bool,
     custom_url_edit: TextEdit,
+    custom_mmproj_edit: TextEdit,
     browsers: DetectedBrowsers,
     browser_permission_granted: bool,
     browser_injecting: bool,
@@ -74,6 +75,8 @@ impl UiState {
         };
         let mut custom_url_edit = TextEdit::default();
         custom_url_edit.text = cfg.custom_gguf_url.clone();
+        let mut custom_mmproj_edit = TextEdit::default();
+        custom_mmproj_edit.text = cfg.custom_mmproj_url.clone();
 
         Self {
             browsers: detect_installed_browsers(),
@@ -85,6 +88,7 @@ impl UiState {
             download: DownloadProgress::default(),
             include_manga_ocr: true,
             custom_url_edit,
+            custom_mmproj_edit,
             browser_permission_granted: false,
             browser_injecting: false,
             browser_feedback: String::new(),
@@ -204,14 +208,62 @@ impl UiState {
         });
     }
 
+    fn start_custom_url_fetch(&mut self) {
+        if self.download.active {
+            return;
+        }
+        let raw_url = self.custom_url_edit.text.trim().to_string();
+        if raw_url.is_empty() {
+            self.status_message = "Paste a Hugging Face repo or .gguf link first.".into();
+            return;
+        }
+        let norm_url = AppConfig::normalize_hf_url(&raw_url);
+        self.custom_url_edit.text = norm_url.clone();
+        self.cfg.backend = TranslatorBackend::ManagedLlamaServer;
+        self.cfg.selected_preset_id = "custom-url".into();
+        self.cfg.custom_gguf_url = norm_url.clone();
+
+        let raw_mm = self.custom_mmproj_edit.text.trim().to_string();
+        if raw_mm.is_empty() {
+            self.cfg.custom_mmproj_url.clear();
+            self.cfg.active_mmproj_path.clear();
+        } else {
+            let norm_mm = AppConfig::normalize_hf_url(&raw_mm);
+            self.custom_mmproj_edit.text = norm_mm.clone();
+            self.cfg.custom_mmproj_url = norm_mm;
+        }
+
+        if norm_url.split(['?', '#']).next().unwrap_or(&norm_url).to_ascii_lowercase().ends_with(".gguf") {
+            let fname = AppConfig::filename_from_url(&norm_url, "custom-model.gguf");
+            self.cfg.active_gguf_path = PathBuf::from(&self.cfg.models_dir)
+                .join(fname)
+                .to_string_lossy()
+                .into_owned();
+        }
+
+        self.status_message = "Looking up & fetching model from URL...".into();
+        self.start_download_and_boot();
+    }
+
     fn start_download_and_boot(&mut self) {
         if self.download.active {
             return;
         }
-        self.cfg.custom_gguf_url = self.custom_url_edit.text.trim().to_string();
+        let raw_url = self.custom_url_edit.text.trim().to_string();
+        self.cfg.custom_gguf_url = if raw_url.is_empty() {
+            String::new()
+        } else {
+            AppConfig::normalize_hf_url(&raw_url)
+        };
+        let raw_mm = self.custom_mmproj_edit.text.trim().to_string();
+        self.cfg.custom_mmproj_url = if raw_mm.is_empty() {
+            String::new()
+        } else {
+            AppConfig::normalize_hf_url(&raw_mm)
+        };
         let _ = self.cfg.save();
 
-        let cfg = self.cfg.clone();
+        let mut cfg = self.cfg.clone();
         let include_mocr = self.include_manga_ocr;
         let Some(handle) = self.handle.clone() else {
             return;
@@ -220,13 +272,13 @@ impl UiState {
 
         self.download = DownloadProgress {
             active: true,
-            stage: "Preparing downloads...".into(),
+            stage: "Looking up & preparing downloads...".into(),
             ..Default::default()
         };
 
         rt.spawn(async move {
             let h_prog = handle.clone();
-            let res = download_missing_assets(&cfg, include_mocr, move |prog| {
+            let res = download_missing_assets(&mut cfg, include_mocr, move |prog| {
                 h_prog.update(move |s, _| {
                     s.download = prog;
                 });
@@ -235,12 +287,21 @@ impl UiState {
 
             match res {
                 Ok(()) => {
-                    handle.update(|s, _| {
+                    let updated_cfg = cfg;
+                    handle.update(move |s, _| {
+                        s.cfg = updated_cfg;
                         s.cfg.first_run_completed = true;
+                        s.custom_url_edit.text = s.cfg.custom_gguf_url.clone();
+                        s.custom_mmproj_edit.text = s.cfg.custom_mmproj_url.clone();
                         let _ = s.cfg.save();
                         s.download.active = false;
                         s.download.finished = true;
                         s.tab = ActiveTab::Dashboard;
+                        if s.server_state == ServerState::Running
+                            || s.server_state == ServerState::Starting
+                        {
+                            s.stop_server();
+                        }
                         s.start_server();
                     });
                 }
@@ -291,7 +352,7 @@ impl UiState {
                 .timeout(std::time::Duration::from_secs(2))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new());
-            for _ in 0..150 {
+            for _ in 0..200 {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 if *rx_probe.borrow() {
                     break;
@@ -633,8 +694,14 @@ fn dashboard_view(s: &UiState, k: &Kit) -> El {
                 )
                 .child(
                     Switch::new(s.cfg.enable_vlm_crop_rescue)
-                        .label("LM Studio VLM Crop Rescue (low-confidence tiny bubbles)")
+                        .label("VLM Crop Rescue (Standalone LFM Vision / LM Studio, tiny bubbles)")
                         .on_toggle(|s: &mut UiState| {
+                            if !s.cfg.enable_vlm_crop_rescue
+                                && crate::pipeline::translator::vlm_endpoint_and_model(&s.cfg).is_none()
+                            {
+                                s.status_message = "VLM Crop Rescue requires LFM3-Omni Abliterated (or a GGUF + mmproj / LM Studio).".into();
+                                return;
+                            }
                             s.cfg.enable_vlm_crop_rescue = !s.cfg.enable_vlm_crop_rescue;
                             let _ = s.cfg.save();
                         })
@@ -642,8 +709,14 @@ fn dashboard_view(s: &UiState, k: &Kit) -> El {
                 )
                 .child(
                     Switch::new(s.cfg.whole_page_vlm_mode)
-                        .label("Whole-Page LFM3-Omni Vision Mode (LM Studio • ~3.9 GB VRAM, bypasses OCR)")
+                        .label("Whole-Page LFM3-Omni Vision Mode (Standalone llama-server --mmproj / LM Studio, bypasses OCR)")
                         .on_toggle(|s: &mut UiState| {
+                            if !s.cfg.whole_page_vlm_mode
+                                && crate::pipeline::translator::vlm_endpoint_and_model(&s.cfg).is_none()
+                            {
+                                s.status_message = "Select & download 'LFM3-Omni 2B Abliterated (Standalone)' (or load GGUF + mmproj) in Models & Storage first.".into();
+                                return;
+                            }
                             s.cfg.whole_page_vlm_mode = !s.cfg.whole_page_vlm_mode;
                             let _ = s.cfg.save();
                         })
@@ -679,7 +752,7 @@ fn dashboard_view(s: &UiState, k: &Kit) -> El {
         .title("Pipeline Telemetry & Small-Text Engine", None)
         .description(s.status_message.clone())
         .child(
-            text("Vision Stack: comic-text-detector (DirectML GPU) + PP-OCRv3 Small-Text Rescue + manga-ocr INT8 / PP-OCRv5 + HY-MT1.5 1.8B CUDA13")
+            text("Vision Stack: comic-text-detector (DirectML GPU) + PP-OCRv3/v5 + manga-ocr INT8 / Standalone LFM3-Omni (--mmproj) + HY-MT1.5 / HY-MT3 CUDA13")
                 .font(k.ty.small)
                 .color(c.text_muted)
                 .wrap()
@@ -747,7 +820,18 @@ fn models_view(s: &UiState, k: &Kit) -> El {
         let pname = preset.name.clone();
         let pdesc = preset.description.clone();
         let pfile = preset.gguf_filename.clone();
+        let pmmfile = preset.mmproj_filename.clone();
+        let pmmurl = preset.mmproj_url.clone();
         let is_lms = preset.is_lm_studio;
+
+        let models_dir = PathBuf::from(&s.cfg.models_dir);
+        let is_downloaded = if is_lms {
+            true
+        } else {
+            let gguf_ok = models_dir.join(&pfile).exists();
+            let mm_ok = pmmfile.as_ref().is_none_or(|m| models_dir.join(m).exists());
+            gguf_ok && mm_ok
+        };
 
         let badge = if preset.uncensored {
             Badge::new("18+ Ready").variant(BadgeVariant::Accent).build(k)
@@ -759,6 +843,28 @@ fn models_view(s: &UiState, k: &Kit) -> El {
         let vram_badge = Badge::new(format!("~{} MB VRAM", preset.est_vram_mb))
             .variant(BadgeVariant::Subtle)
             .build(k);
+        let status_badge = if is_lms {
+            Badge::new("External Server").variant(BadgeVariant::Neutral).build(k)
+        } else if is_downloaded {
+            Badge::new("Downloaded").variant(BadgeVariant::Accent).build(k)
+        } else {
+            Badge::new("Not Downloaded").variant(BadgeVariant::Neutral).build(k)
+        };
+
+        let mut badges = row().gap(8.0).child(badge).child(vram_badge).child(status_badge);
+        if preset.supports_vision {
+            badges = badges.child(Badge::new("Vision (--mmproj)").variant(BadgeVariant::Accent).build(k));
+        }
+
+        let btn_label = if is_lms {
+            if is_selected { "Selected" } else { "Use LM Studio" }
+        } else if !is_downloaded {
+            "Download & Use"
+        } else if is_selected {
+            "Selected"
+        } else {
+            "Use Model"
+        };
 
         let card = Card::new()
             .accent(if is_selected {
@@ -768,29 +874,51 @@ fn models_view(s: &UiState, k: &Kit) -> El {
             })
             .title(pname, None)
             .description(pdesc)
-            .child(row().gap(8.0).child(badge).child(vram_badge))
+            .child(badges)
             .action(
-                Button::new(if is_selected { "Selected" } else { "Select Model" })
+                Button::new(btn_label)
                     .icon(&ICON_TRANSLATE)
                     .variant(if is_selected {
                         ButtonVariant::Contrast
                     } else {
                         ButtonVariant::Outline
                     })
+                    .disabled(s.download.active)
                     .on_press(move |s: &mut UiState| {
                         s.cfg.selected_preset_id = pid.clone();
                         s.cfg.custom_gguf_url.clear();
+                        s.cfg.custom_mmproj_url.clear();
                         s.custom_url_edit.text.clear();
+                        s.custom_mmproj_edit.text.clear();
                         if is_lms {
                             s.cfg.backend = TranslatorBackend::LmStudio;
+                            s.cfg.active_mmproj_path.clear();
                         } else {
                             s.cfg.backend = TranslatorBackend::ManagedLlamaServer;
                             s.cfg.active_gguf_path = PathBuf::from(&s.cfg.models_dir)
                                 .join(&pfile)
                                 .to_string_lossy()
                                 .into_owned();
+                            if let Some(ref mm_name) = pmmfile {
+                                s.cfg.active_mmproj_path = PathBuf::from(&s.cfg.models_dir)
+                                    .join(mm_name)
+                                    .to_string_lossy()
+                                    .into_owned();
+                                s.cfg.custom_mmproj_url = pmmurl.clone().unwrap_or_default();
+                            } else {
+                                s.cfg.active_mmproj_path.clear();
+                            }
                         }
                         let _ = s.cfg.save();
+
+                        if !is_lms && !is_downloaded {
+                            s.start_download_and_boot();
+                        } else if s.server_state == ServerState::Running
+                            || s.server_state == ServerState::Starting
+                        {
+                            s.stop_server();
+                            s.start_server();
+                        }
                     })
                     .build(k),
             )
@@ -800,53 +928,125 @@ fn models_view(s: &UiState, k: &Kit) -> El {
     }
 
     let custom_card = Card::new()
-        .title("Custom GGUF Model (URL or Local File)", None)
-        .description("Paste any direct Hugging Face .gguf download URL or pick a local .gguf file on disk:")
+        .title("Custom GGUF & Vision Projector (URL or Local File)", None)
+        .description("Paste any Hugging Face repo URL or .gguf link and click Fetch (automatically resolves /blob/ links, picks Q4_K_M, and downloads matching mmproj for VLM models):")
         .child(
-            row()
+            col()
                 .w_full()
                 .gap(8.0)
-                .center_y()
                 .child(
-                    text_input(&s.custom_url_edit, k.ty.body)
-                        .key("custom-gguf-input")
-                        .label("Custom GGUF URL")
-                        .placeholder("https://huggingface.co/.../model.Q4_K_M.gguf", c.text_faint)
-                        .color(c.text_base)
-                        .grow(1.0)
-                        .h(38.0)
-                        .padding(10.0)
-                        .radius(12.0)
-                        .fill(c.layer_03)
-                        .on_edit(|s: &mut UiState| &mut s.custom_url_edit),
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text_input(&s.custom_url_edit, k.ty.body)
+                                .key("custom-gguf-input")
+                                .label("Custom GGUF or HF Repo URL")
+                                .placeholder("https://huggingface.co/abliter8-ai/lfm3-2b-omni-abliter8-gguf", c.text_faint)
+                                .color(c.text_base)
+                                .grow(1.0)
+                                .h(38.0)
+                                .padding(10.0)
+                                .radius(12.0)
+                                .fill(c.layer_03)
+                                .on_edit(|s: &mut UiState| &mut s.custom_url_edit),
+                        )
+                        .child(
+                            Button::new(if s.download.active { "Fetching..." } else { "Fetch" })
+                                .icon(&ICON_SPARK)
+                                .variant(ButtonVariant::Contrast)
+                                .disabled(s.download.active)
+                                .on_press(|s: &mut UiState| s.start_custom_url_fetch())
+                                .build(k),
+                        )
+                        .child(
+                            Button::new("Browse .gguf")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(|s: &mut UiState| {
+                                    let h = s.handle.clone();
+                                    let rt = s.tokio_rt.clone();
+                                    rt.spawn(async move {
+                                        let opts = FileDialogOptions {
+                                            title: "Select GGUF Model".into(),
+                                            ..Default::default()
+                                        }
+                                        .filter("GGUF Model", &["gguf"]);
+                                        if let Ok(Some(path)) = FileDialogs::native().open(opts).await
+                                            && let Some(h) = h
+                                        {
+                                            let pstr = path.to_string_lossy().into_owned();
+                                            h.update(move |st, _| {
+                                                st.cfg.backend = TranslatorBackend::ManagedLlamaServer;
+                                                st.cfg.selected_preset_id = "custom-local".into();
+                                                st.cfg.active_gguf_path = pstr;
+                                                st.cfg.custom_gguf_url.clear();
+                                                st.custom_url_edit.text.clear();
+                                                let _ = st.cfg.save();
+                                                if st.server_state == ServerState::Running
+                                                    || st.server_state == ServerState::Starting
+                                                {
+                                                    st.stop_server();
+                                                    st.start_server();
+                                                }
+                                            });
+                                        }
+                                    });
+                                })
+                                .build(k),
+                        ),
                 )
                 .child(
-                    Button::new("Browse Local .gguf")
-                        .variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut UiState| {
-                            let h = s.handle.clone();
-                            let rt = s.tokio_rt.clone();
-                            rt.spawn(async move {
-                                let opts = FileDialogOptions {
-                                    title: "Select GGUF Model".into(),
-                                    ..Default::default()
-                                }
-                                .filter("GGUF Model", &["gguf"]);
-                                if let Ok(Some(path)) = FileDialogs::native().open(opts).await
-                                    && let Some(h) = h
-                                {
-                                    let pstr = path.to_string_lossy().into_owned();
-                                    h.update(move |st, _| {
-                                        st.cfg.backend = TranslatorBackend::ManagedLlamaServer;
-                                        st.cfg.selected_preset_id = "custom-local".into();
-                                        st.cfg.active_gguf_path = pstr;
-                                        st.cfg.custom_gguf_url.clear();
-                                        let _ = st.cfg.save();
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text_input(&s.custom_mmproj_edit, k.ty.body)
+                                .key("custom-mmproj-input")
+                                .label("Optional Vision Projector (--mmproj) URL")
+                                .placeholder("Auto-detected on Fetch, or paste custom mmproj-*.gguf URL", c.text_faint)
+                                .color(c.text_base)
+                                .grow(1.0)
+                                .h(38.0)
+                                .padding(10.0)
+                                .radius(12.0)
+                                .fill(c.layer_03)
+                                .on_edit(|s: &mut UiState| &mut s.custom_mmproj_edit),
+                        )
+                        .child(
+                            Button::new("Browse .mmproj")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(|s: &mut UiState| {
+                                    let h = s.handle.clone();
+                                    let rt = s.tokio_rt.clone();
+                                    rt.spawn(async move {
+                                        let opts = FileDialogOptions {
+                                            title: "Select Vision Projector (.mmproj / .gguf)".into(),
+                                            ..Default::default()
+                                        }
+                                        .filter("GGUF Projector", &["gguf"]);
+                                        if let Ok(Some(path)) = FileDialogs::native().open(opts).await
+                                            && let Some(h) = h
+                                        {
+                                            let pstr = path.to_string_lossy().into_owned();
+                                            h.update(move |st, _| {
+                                                st.cfg.active_mmproj_path = pstr;
+                                                st.cfg.custom_mmproj_url.clear();
+                                                st.custom_mmproj_edit.text.clear();
+                                                let _ = st.cfg.save();
+                                                if st.server_state == ServerState::Running
+                                                    || st.server_state == ServerState::Starting
+                                                {
+                                                    st.stop_server();
+                                                    st.start_server();
+                                                }
+                                            });
+                                        }
                                     });
-                                }
-                            });
-                        })
-                        .build(k),
+                                })
+                                .build(k),
+                        ),
                 ),
         )
         .build(k);
