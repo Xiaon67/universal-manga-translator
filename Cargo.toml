@@ -1,0 +1,57 @@
+[package]
+name = "universal-manga-translator"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Offline real-time (<2GB VRAM) manga/manhwa/manhua browser translator powered by Rust, ONNX Runtime, llama.cpp, and Rune UI"
+
+[dependencies]
+# Rune GPU-rendered UI
+rune = { path = "vendor/rune/crates/rune", default-features = true, features = ["native-file-dialog"] }
+rune-kit = { path = "vendor/rune/crates/rune-kit", default-features = false }
+rune-theme-opencode = { path = "vendor/rune/themes/opencode" }
+
+# Async runtime & local HTTP server
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["multipart"] }
+tower-http = { version = "0.6", features = ["cors", "limit"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures-util = "0.3"
+
+# ONNX Runtime (DirectML GPU + CPU AVX2 via dynamic runtime DLL, zero CUDA Toolkit build requirement)
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "directml", "api-24"] }
+ndarray = "0.17"
+
+# Image processing & fast CPU text-mask erasure
+image = { version = "0.25", features = ["png", "jpeg", "webp", "gif", "bmp"] }
+imageproc = "0.25"
+
+# Serialization, caching, embedding, logging
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+blake3 = "1"
+lru = "0.12"
+base64 = "0.22"
+include_dir = "0.7"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+dirs = "6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+rayon = "1"
+
+[patch.crates-io]
+wgpu-hal = { path = "vendor/rune/vendor/wgpu-hal" }
+naga = { path = "vendor/rune/vendor/naga" }
+winit = { path = "vendor/rune/vendor/winit" }
+sctk-adwaita = { path = "vendor/rune/vendor/sctk-adwaita" }
+parley_engine = { path = "vendor/rune/vendor/parley_engine" }
+accesskit_windows = { path = "vendor/rune/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = "vendor/rune/vendor/accesskit_atspi_common" }
+accesskit_macos = { path = "vendor/rune/vendor/accesskit_macos" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 16
+incremental = true

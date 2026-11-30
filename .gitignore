@@ -1,0 +1,23 @@
+# Rust build artifacts
+target/
+
+# Downloaded runtime binaries & AI models (fetched automatically on first run)
+bin/
+models/
+*.gguf
+*.onnx
+*.dll
+*.exe
+
+# Extracted WebExtension builds & local browser test profiles
+extension_dist/
+
+# Local user config & server logs
+config.json
+*.log
+
+# Generated test screenshots & transient chapter outputs
+tests/screenshots/
+tests/fixtures/chapters_5/
+tests/fixtures/ch1_store_loanword.png
+tests/fixtures/synth_*.png

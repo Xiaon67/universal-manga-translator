@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Universal Manga Translator</title>
+  <style>
+    body {
+      width: 320px;
+      margin: 0;
+      padding: 16px;
+      background: #141218;
+      color: #e6e0e9;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .hdr img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .hdr h1 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      flex: 1;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #2b2930;
+      color: #d0bcff;
+    }
+    .badge.ok { background: #1e3a2f; color: #86efac; }
+    .badge.err { background: #411b1e; color: #f2b8b5; }
+    .card {
+      background: #1d1b20;
+      border: 1px solid #36343b;
+      border-radius: 16px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 8px 0;
+      gap: 8px;
+    }
+    select, input[type="range"] {
+      background: #2b2930;
+      color: #e6e0e9;
+      border: 1px solid #49454f;
+      border-radius: 10px;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    button {
+      width: 100%;
+      margin-top: 8px;
+      padding: 9px 12px;
+      border: none;
+      border-radius: 999px;
+      background: #d0bcff;
+      color: #381e72;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #2b2930;
+      color: #eaddff;
+      border: 1px solid #49454f;
+    }
+    .meta {
+      margin-top: 10px;
+      padding: 9px 11px;
+      background: #211f26;
+      border-radius: 12px;
+      font-size: 11px;
+      color: #cac4d0;
+    }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <img src="icon48.png" alt="UMT" />
+    <h1>Universal Manga</h1>
+    <span id="statusBadge" class="badge">Checking...</span>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label for="siteEnabled">Translate this site</label>
+      <input id="siteEnabled" type="checkbox" checked />
+    </div>
+    <div class="row">
+      <label for="sourceLang">Language</label>
+      <select id="sourceLang">
+        <option value="auto">Auto (JA / KO / ZH / All)</option>
+        <option value="ja">Japanese (Manga)</option>
+        <option value="ko">Korean (Manhwa)</option>
+        <option value="zh">Chinese (Manhua)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="readingMode">Reading Order</label>
+      <select id="readingMode">
+        <option value="auto">Auto Detect</option>
+        <option value="manga">Manga (Right-to-Left)</option>
+        <option value="manhwa">Manhwa / Webtoon</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="fontScale">Font Scale <span id="fontScaleVal">1.0x</span></label>
+      <input id="fontScale" type="range" min="0.75" max="1.45" step="0.05" value="1.0" />
+    </div>
+  </div>
+
+  <button id="retranslateBtn">Re-translate Visible Pages (Alt+Shift+R)</button>
+  <button id="toggleOverlayBtn" class="secondary">Toggle Raw / Translated (Alt+Q / Alt+Shift+T)</button>
+
+  <div class="meta" id="serverMeta">Connecting to local Rust engine...</div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

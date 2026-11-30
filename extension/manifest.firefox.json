@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "Universal Manga Translator",
+  "version": "0.2.0",
+  "description": "Real-time offline (<2GB VRAM) speech-bubble translator for raw manga, manhwa, and manhua (Japanese, Korean, Chinese, and more).",
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "universal-manga-translator@local.app",
+      "strict_min_version": "121.0"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "fonts/ComicNeue-Regular.woff2",
+        "fonts/ComicNeue-Bold.woff2",
+        "fonts/Bangers-Regular.woff2",
+        "fonts/AnimeAce-Fallback-PatrickHand.woff2"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Universal Manga Translator",
+    "default_icon": {
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "css": ["overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

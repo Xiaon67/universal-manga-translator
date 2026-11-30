@@ -1,0 +1,146 @@
+.umt-overlay-root {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2147483640;
+  overflow: hidden;
+  box-sizing: border-box;
+  margin: 0 !important;
+  padding: 0 !important;
+  contain: layout style;
+  color-scheme: only light !important;
+  forced-color-adjust: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+  font-family: "UMT Comic Neue", "UMT Patrick Hand", "Anime Ace", "CC Wild Words", "Comic Neue", sans-serif;
+}
+
+.umt-overlay-root.umt-hidden {
+  display: none !important;
+}
+
+.umt-bubble {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  overflow: hidden;
+  pointer-events: auto;
+  user-select: text;
+  transition: opacity 0.12s ease;
+  padding: 5px 10px;
+  color-scheme: only light !important;
+  forced-color-adjust: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+.umt-bubble-patch {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  filter: none !important;
+  opacity: 1 !important;
+  z-index: 0;
+}
+
+.umt-bubble-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: none !important;
+  opacity: 1 !important;
+  z-index: 1;
+}
+
+.umt-bubble-text {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  line-height: 1.14;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  word-wrap: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+  text-transform: uppercase;
+  /* Drawn onto crisp hi-DPI canvas so dark-mode extensions / force-dark cannot fade ink; text remains selectable */
+  opacity: 0.001 !important;
+}
+
+.umt-bubble-sfx .umt-bubble-text,
+.umt-bubble-dark-sfx .umt-bubble-text {
+  font-family: "UMT Bangers", "UMT Comic Neue", "Anime Ace", sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.umt-bubble-sfx .umt-bubble-text {
+  text-shadow:
+    -1.5px -1.5px 0 rgba(255, 255, 255, 0.96),
+     1.5px -1.5px 0 rgba(255, 255, 255, 0.96),
+    -1.5px  1.5px 0 rgba(255, 255, 255, 0.96),
+     1.5px  1.5px 0 rgba(255, 255, 255, 0.96),
+     0px    0px   4px rgba(255, 255, 255, 0.96);
+}
+
+.umt-bubble-dark-sfx .umt-bubble-text {
+  text-shadow:
+    -1.5px -1.5px 0 rgba(12, 10, 18, 0.96),
+     1.5px -1.5px 0 rgba(12, 10, 18, 0.96),
+    -1.5px  1.5px 0 rgba(12, 10, 18, 0.96),
+     1.5px  1.5px 0 rgba(12, 10, 18, 0.96),
+     0px    0px   4px rgba(12, 10, 18, 0.96);
+}
+
+.umt-bubble:hover .umt-orig-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.umt-orig-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translate(-50%, 4px);
+  background: rgba(20, 18, 24, 0.94);
+  color: #eaddff;
+  border: 1px solid rgba(208, 188, 255, 0.35);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: none;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 6px;
+  max-width: 96%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  z-index: 3;
+}
+
+.umt-status-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
+  background: rgba(29, 27, 32, 0.94);
+  color: #eaddff;
+  border: 1px solid rgba(208, 188, 255, 0.45);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font: 600 12px/1.2 system-ui, -apple-system, sans-serif;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+}
